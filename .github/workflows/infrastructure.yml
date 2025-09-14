@@ -1,0 +1,89 @@
+name: Infrastructure Management
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Environment to deploy'
+        required: true
+        default: 'dev'
+        type: choice
+        options:
+        - dev
+        - prod
+      action:
+        description: 'Terraform action'
+        required: true
+        default: 'plan'
+        type: choice
+        options:
+        - plan
+        - apply
+        - destroy
+
+env:
+  AWS_REGION: us-east-1
+
+jobs:
+  terraform:
+    name: Terraform ${{ github.event.inputs.action }}
+    runs-on: ubuntu-latest
+    
+    environment: ${{ github.event.inputs.environment }}
+    
+    permissions:
+      id-token: write
+      contents: read
+    
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Configure AWS credentials
+      uses: aws-actions/configure-aws-credentials@v4
+      with:
+        role-to-assume: ${{ github.event.inputs.environment == 'dev' && secrets.AWS_ROLE_ARN_DEV || secrets.AWS_ROLE_ARN_PROD }}
+        aws-region: ${{ env.AWS_REGION }}
+
+    - name: Setup Terraform
+      uses: hashicorp/setup-terraform@v3
+      with:
+        terraform_version: 1.6.0
+
+    - name: Terraform Init
+      working-directory: terraform
+      run: terraform init
+
+    - name: Terraform Validate
+      working-directory: terraform
+      run: terraform validate
+
+    - name: Terraform Plan
+      if: github.event.inputs.action == 'plan'
+      working-directory: terraform
+      run: |
+        terraform plan -var-file="environments/${{ github.event.inputs.environment }}.tfvars" \
+          -out="${{ github.event.inputs.environment }}.tfplan"
+
+    - name: Terraform Apply
+      if: github.event.inputs.action == 'apply'
+      working-directory: terraform
+      run: |
+        terraform apply -var-file="environments/${{ github.event.inputs.environment }}.tfvars" -auto-approve
+
+    - name: Terraform Destroy
+      if: github.event.inputs.action == 'destroy'
+      working-directory: terraform
+      run: |
+        terraform destroy -var-file="environments/${{ github.event.inputs.environment }}.tfvars" -auto-approve
+
+    - name: Output results
+      if: github.event.inputs.action == 'apply'
+      working-directory: terraform
+      run: |
+        echo "## Terraform Outputs" >> $GITHUB_STEP_SUMMARY
+        echo "| Output | Value |" >> $GITHUB_STEP_SUMMARY
+        echo "|--------|-------|" >> $GITHUB_STEP_SUMMARY
+        echo "| Service URL | $(terraform output -raw apprunner_service_url) |" >> $GITHUB_STEP_SUMMARY
+        echo "| Environment | $(terraform output -raw environment) |" >> $GITHUB_STEP_SUMMARY
+        echo "| Region | $(terraform output -raw region) |" >> $GITHUB_STEP_SUMMARY

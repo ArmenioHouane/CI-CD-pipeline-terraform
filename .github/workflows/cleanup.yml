@@ -1,0 +1,72 @@
+name: Cleanup Resources
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Environment to cleanup'
+        required: true
+        type: choice
+        options:
+        - dev
+        - prod
+      confirm:
+        description: 'Type "CONFIRM" to proceed with cleanup'
+        required: true
+        type: string
+
+env:
+  AWS_REGION: us-east-1
+
+jobs:
+  cleanup:
+    name: Cleanup ${{ github.event.inputs.environment }}
+    runs-on: ubuntu-latest
+    
+    environment: ${{ github.event.inputs.environment }}
+    
+    permissions:
+      id-token: write
+      contents: read
+    
+    steps:
+    - name: Validate confirmation
+      if: github.event.inputs.confirm != 'CONFIRM'
+      run: |
+        echo "❌ Cleanup cancelled - confirmation not provided"
+        exit 1
+
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Configure AWS credentials
+      uses: aws-actions/configure-aws-credentials@v4
+      with:
+        role-to-assume: ${{ github.event.inputs.environment == 'dev' && secrets.AWS_ROLE_ARN_DEV || secrets.AWS_ROLE_ARN_PROD }}
+        aws-region: ${{ env.AWS_REGION }}
+
+    - name: Setup Terraform
+      uses: hashicorp/setup-terraform@v3
+      with:
+        terraform_version: 1.6.0
+
+    - name: Terraform Init
+      working-directory: terraform
+      run: terraform init
+
+    - name: Terraform Destroy
+      working-directory: terraform
+      run: |
+        terraform destroy -var-file="environments/${{ github.event.inputs.environment }}.tfvars" -auto-approve
+
+    - name: Cleanup Docker images
+      run: |
+        echo "🧹 Cleaning up Docker images..."
+        # Note: ECR Public cleanup would need to be done manually or via separate script
+        echo "Manual cleanup of ECR Public images may be required"
+
+    - name: Summary
+      run: |
+        echo "## Cleanup Summary" >> $GITHUB_STEP_SUMMARY
+        echo "✅ Infrastructure destroyed for ${{ github.event.inputs.environment }} environment" >> $GITHUB_STEP_SUMMARY
+        echo "⚠️  Manual cleanup of container images may be required" >> $GITHUB_STEP_SUMMARY
